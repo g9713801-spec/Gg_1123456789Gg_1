@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>平面螺旋天線設計器 | Helix Archive</title>
+  <meta name="description" content="對數螺旋天線即時計算與視覺化工具：輸入頻率、匝數、擴張係數，獲得幾何尺寸、頻寬預估與可導出的 SVG 圖樣。">
+  <meta property="og:title" content="平面螺旋天線設計器">
+  <meta property="og:description" content="精密射頻工程工具 — 對數螺旋天線參數化建模">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --background: #f8f9fb;
+      --foreground: #1a1f2e;
+      --card: #ffffff;
+      --border: rgba(26,31,46,0.10);
+      --ink-soft: #6b7280;
+      --accent: #c27a30;
+      --accent-soft: rgba(194,122,48,0.12);
+      --grid-line: rgba(0,0,0,0.05);
+      --mono: 'JetBrains Mono', ui-monospace, monospace;
+      --sans: 'Inter', system-ui, sans-serif;
+      --viz-bg: #18181b;
+    }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--sans);
+      background: var(--background);
+      color: var(--foreground);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+    a { color: inherit; text-decoration: none; }
+
+    /* Grid background */
+    .grid-bg {
+      position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background-image:
+        linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+      background-size: 40px 40px;
+      opacity: 0.5;
+    }
+
+    /* Animations */
+    @keyframes fade-in-up {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes spiral-draw {
+      from { stroke-dashoffset: 4000; }
+      to { stroke-dashoffset: 0; }
+    }
+    .animate-reveal {
+      animation: fade-in-up 0.8s cubic-bezier(0.32, 0.72, 0, 1) both;
+    }
+
+    /* Layout */
+    .container { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+
+    /* Navigation */
+    nav {
+      position: sticky; top: 0; z-index: 50;
+      border-bottom: 1px solid var(--border);
+      background: rgba(248,249,251,0.85);
+      backdrop-filter: blur(12px);
+    }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 56px;
+    }
+    .nav-brand {
+      font-family: var(--mono); font-size: 10px; font-weight: 700;
+      letter-spacing: 0.15em; text-transform: uppercase;
+    }
+    .nav-links { display: none; gap: 24px; }
+    .nav-links a {
+      font-size: 10px; font-weight: 500; text-transform: uppercase;
+      letter-spacing: 0.1em; color: var(--ink-soft);
+      transition: color 0.2s;
+    }
+    .nav-links a:hover { color: var(--foreground); }
+    .nav-right {
+      display: flex; align-items: center; gap: 16px;
+      font-family: var(--mono); font-size: 10px;
+    }
+    .nav-divider { width: 1px; height: 16px; background: var(--border); }
+    .btn-export {
+      font-size: 10px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.1em; background: none; border: none;
+      cursor: pointer; color: inherit; font-family: var(--mono);
+      transition: color 0.2s;
+    }
+    .btn-export:hover { color: var(--accent); }
+    .est-badge {
+      font-family: var(--mono); font-size: 10px; color: var(--accent);
+    }
+
+    /* Hero */
+    .hero {
+      display: grid; grid-template-columns: 1fr;
+      gap: 32px; padding-top: 80px; padding-bottom: 40px;
+      align-items: end;
+    }
+    @media (min-width: 1024px) {
+      .hero { grid-template-columns: 2fr 1fr; }
+    }
+    .badge {
+      display: inline-block; padding: 4px 8px;
+      border: 1px solid rgba(194,122,48,0.3);
+      color: var(--accent); font-family: var(--mono);
+      font-size: 10px; margin-bottom: 20px;
+    }
+    .hero h1 {
+      font-size: clamp(3rem, 7vw, 5.5rem); font-weight: 900;
+      letter-spacing: -0.04em; line-height: 0.92;
+      margin-bottom: 24px;
+    }
+    .hero p {
+      max-width: 500px; font-size: 1.05rem;
+      color: var(--ink-soft); line-height: 1.7;
+    }
+    .hero-meta {
+      display: flex; flex-direction: column; gap: 6px;
+      font-family: var(--mono); font-size: 10px;
+      color: var(--ink-soft); border-left: 1px solid var(--border);
+      padding-left: 24px;
+    }
+    .hero-meta .row {
+      display: flex; justify-content: space-between;
+    }
+
+    /* Calculator section */
+    .calculator {
+      display: grid; grid-template-columns: 1fr;
+      gap: 48px; padding: 40px 0;
+    }
+    @media (min-width: 1024px) {
+      .calculator { grid-template-columns: 5fr 7fr; }
+    }
+
+    /* Param panel */
+    .param-panel {
+      background: var(--card);
+      border: 1px solid rgba(0,0,0,0.05);
+      border-radius: 4px; padding: 32px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+    .param-panel h3 {
+      font-family: var(--mono); font-size: 11px;
+      font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.1em; color: var(--accent);
+      margin-bottom: 28px;
+    }
+    .slider-group {
+      margin-bottom: 24px;
+    }
+    .slider-label {
+      display: flex; justify-content: space-between;
+      font-family: var(--mono); font-size: 10px;
+      text-transform: uppercase; letter-spacing: 0.08em;
+      margin-bottom: 10px;
+    }
+    .slider-label .label { color: var(--ink-soft); }
+    .slider-label .value { font-weight: 700; }
+    input[type="range"] {
+      width: 100%; -webkit-appearance: none; appearance: none;
+      height: 4px; background: #e5e7eb; border-radius: 2px;
+      outline: none; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 14px; height: 14px; border-radius: 50%;
+      background: var(--accent); cursor: pointer;
+      border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px; height: 14px; border-radius: 50%;
+      background: var(--accent); cursor: pointer;
+      border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+    }
+    .formula-box {
+      margin-top: 24px; padding-top: 24px;
+      border-top: 1px solid var(--border);
+      font-family: var(--mono); font-size: 11px;
+      line-height: 2; color: var(--ink-soft);
+    }
+    .formula-box .eq { color: var(--foreground); font-weight: 700; }
+
+    /* Metrics */
+    .metrics-grid {
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 12px; margin-top: 20px;
+    }
+    .metric-card {
+      padding: 16px; border: 1px solid var(--border);
+      background: var(--card); border-radius: 2px;
+    }
+    .metric-card .label {
+      font-family: var(--mono); font-size: 9px;
+      text-transform: uppercase; letter-spacing: 0.12em;
+      color: var(--ink-soft); margin-bottom: 6px;
+    }
+    .metric-card .value {
+      font-family: var(--mono); font-size: 1.5rem;
+      font-weight: 700; letter-spacing: -0.02em;
+    }
+    .metric-card .value .unit {
+      font-size: 0.85rem; font-weight: 400;
+      color: var(--ink-soft); margin-left: 4px;
+    }
+    .metric-card .value.small { font-size: 1.1rem; }
+
+    /* Visualizer */
+    .viz-wrap {
+      position: relative; background: var(--viz-bg);
+      min-height: 520px; border-radius: 4px;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden;
+    }
+    .viz-dots {
+      position: absolute; inset: 0; opacity: 0.25;
+      background-image: radial-gradient(circle at 50% 50%, #555 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .viz-status {
+      position: absolute; bottom: 20px; left: 20px;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .pulse-dot {
+      width: 8px; height: 8px; background: var(--accent);
+      border-radius: 50%; animation: pulse-dot 2s infinite;
+    }
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+    .viz-status span {
+      font-family: var(--mono); font-size: 10px;
+      color: rgba(255,255,255,0.5); text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+    .viz-freq {
+      position: absolute; top: 20px; right: 20px;
+      font-family: var(--mono); font-size: 10px;
+      color: rgba(255,255,255,0.35); text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    /* SVG */
+    #antenna-svg { width: 85%; aspect-ratio: 1; position: relative; z-index: 2; }
+
+    /* Theory */
+    .section-border { border-top: 1px solid var(--border); padding: 80px 0; }
+    .section-grid {
+      display: grid; grid-template-columns: 1fr;
+      gap: 48px; align-items: start;
+    }
+    @media (min-width: 768px) {
+      .section-grid { grid-template-columns: 1fr 2fr; }
+    }
+    .section-title {
+      font-size: 1.8rem; font-weight: 700;
+      letter-spacing: -0.02em; line-height: 1.2; margin-bottom: 16px;
+    }
+    .section-title .sub {
+      font-size: 1.05rem; font-weight: 400; color: var(--ink-soft);
+    }
+    .section-desc {
+      font-size: 0.9rem; color: var(--ink-soft); line-height: 1.7;
+    }
+    .theory-grid {
+      display: grid; grid-template-columns: 1fr;
+      gap: 1px; background: var(--border);
+      border: 1px solid var(--border);
+    }
+    @media (min-width: 640px) {
+      .theory-grid { grid-template-columns: 1fr 1fr; }
+    }
+    .theory-block {
+      background: var(--card); padding: 28px;
+    }
+    .theory-block .idx {
+      font-family: var(--mono); font-size: 10px;
+      color: var(--accent); margin-bottom: 24px;
+    }
+    .theory-block h4 {
+      font-size: 0.95rem; font-weight: 700; margin-bottom: 8px;
+    }
+    .theory-block p {
+      font-size: 0.8rem; color: var(--ink-soft); line-height: 1.7;
+    }
+    .theory-block p.mono { font-family: var(--mono); }
+
+    /* Applications */
+    .app-grid {
+      display: grid; grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    @media (min-width: 640px) {
+      .app-grid { grid-template-columns: 1fr 1fr; }
+    }
+    .app-card {
+      padding: 24px; border: 1px solid var(--border);
+      background: var(--card); border-radius: 2px;
+      transition: border-color 0.2s;
+    }
+    .app-card:hover { border-color: var(--accent); }
+    .app-card .idx {
+      font-family: var(--mono); font-size: 10px;
+      color: var(--accent); margin-bottom: 32px;
+    }
+    .app-card h4 { font-size: 0.95rem; font-weight: 700; margin-bottom: 6px; }
+    .app-card p { font-size: 0.8rem; color: var(--ink-soft); line-height: 1.7; }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 40px 0; background: var(--card);
+    }
+    .footer-inner {
+      display: flex; flex-direction: column;
+      gap: 32px; align-items: flex-start;
+    }
+    @media (min-width: 768px) {
+      .footer-inner {
+        flex-direction: row;
+        justify-content: space-between; align-items: center;
+      }
+    }
+    .footer-brand {
+      font-weight: 800; font-size: 1.25rem;
+      letter-spacing: -0.02em;
+    }
+    .footer-copy {
+      font-family: var(--mono); font-size: 10px;
+      color: var(--ink-soft); text-transform: uppercase;
+    }
+    .footer-links {
+      display: flex; gap: 48px;
+      font-family: var(--mono); font-size: 10px; color: var(--ink-soft);
+    }
+    .footer-links .col .head {
+      color: var(--foreground); font-weight: 700;
+      text-transform: uppercase; margin-bottom: 8px;
+    }
+    .footer-links .col a {
+      display: block; margin-bottom: 4px;
+      transition: color 0.2s;
+    }
+    .footer-links .col a:hover { color: var(--accent); }
+
+    /* Utility */
+    .text-accent { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="grid-bg" aria-hidden="true"></div>
+
+  <nav>
+    <div class="container nav-inner">
+      <div style="display:flex; align-items:center; gap:32px;">
+        <span class="nav-brand">Lab-Ref / Helix-03</span>
+        <div class="nav-links">
+          <a href="#calculator">計算引擎</a>
+          <a href="#theory">理論基礎</a>
+          <a href="#applications">應用場景</a>
+        </div>
+      </div>
+      <div class="nav-right">
+        <span class="est-badge">EST. 1974</span>
+        <div class="nav-divider"></div>
+        <button class="btn-export" onclick="exportSvg()">Export .SVG</button>
+      </div>
+    </div>
+  </nav>
+
+  <main style="position:relative;">
+    <!-- Hero -->
+    <section class="container hero animate-reveal">
+      <div>
+        <div class="badge">STATUS: READY FOR SIMULATION</div>
+        <h1>平面螺旋<br>天線設計器</h1>
+        <p>針對 1-10GHz 頻段優化的精密對數螺旋計算引擎。基於電磁感應理論，提供亞毫米級精度的參數化建模工具。</p>
+      </div>
+      <div class="hero-meta" id="hero-meta">
+        <div class="row"><span>VERSION</span><span>V3.0.4-STABLE</span></div>
+        <div class="row"><span>LATENCY</span><span>0.14MS</span></div>
+        <div class="row"><span>PRECISION</span><span>λ / 1024</span></div>
+        <div class="row"><span>WAVELENGTH</span><span id="meta-wavelength">-- mm</span></div>
+      </div>
+    </section>
+
+    <!-- Calculator -->
+    <section id="calculator" class="container calculator">
+      <div class="animate-reveal" style="animation-delay:0.1s;">
+        <div class="param-panel">
+          <h3>參數輸入 / Parameters</h3>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span class="label">操作頻率 (GHz)</span>
+              <span class="value" id="disp-freq">2.450</span>
+            </div>
+            <input type="range" id="freq" min="0.5" max="10" step="0.05" value="2.45" oninput="update()">
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span class="label">旋轉匝數 (Turns)</span>
+              <span class="value" id="disp-turns">4.5</span>
+            </div>
+            <input type="range" id="turns" min="1" max="12" step="0.5" value="4.5" oninput="update()">
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span class="label">擴張係數 (α)</span>
+              <span class="value" id="disp-alpha">0.22</span>
+            </div>
+            <input type="range" id="alpha" min="0.05" max="0.5" step="0.01" value="0.22" oninput="update()">
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span class="label">內半徑 r₀ (mm)</span>
+              <span class="value" id="disp-r0">1.50</span>
+            </div>
+            <input type="range" id="r0" min="0.3" max="5" step="0.1" value="1.5" oninput="update()">
+          </div>
+
+          <div class="formula-box">
+            <p class="eq">R(θ) = r₀ · e^(α·θ)</p>
+            <p>r₀ : 內半徑（毫米）</p>
+            <p>α : 對數成長率</p>
+            <p>θ : 旋轉角度（弧度）</p>
+          </div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <div class="label">外徑尺寸</div>
+            <div class="value" id="metric-outerD">--<span class="unit">mm</span></div>
+          </div>
+          <div class="metric-card">
+            <div class="label">頻寬預估</div>
+            <div class="value" id="metric-bw">--<span class="unit">GHz</span></div>
+          </div>
+          <div class="metric-card">
+            <div class="label">導體弧長</div>
+            <div class="value" id="metric-arc">--<span class="unit">mm</span></div>
+          </div>
+          <div class="metric-card">
+            <div class="label">頻段範圍</div>
+            <div class="value small" id="metric-range">--<span class="unit">GHz</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="animate-reveal" style="animation-delay:0.2s;">
+        <div class="viz-wrap">
+          <div class="viz-dots" aria-hidden="true"></div>
+          <svg id="antenna-svg" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <style>
+                .ref-ring { fill:none; stroke: hsl(25 75% 45% / 0.08); stroke-width:1; stroke-dasharray:2 4; }
+                .cross { stroke: hsl(25 75% 45% / 0.15); stroke-width:0.5; }
+                .spiral-arm1 { fill:none; stroke: hsl(25 85% 55%); stroke-width:2.5; stroke-linecap:round; stroke-dasharray:4000; animation: spiral-draw 2s cubic-bezier(0.4,0,0.2,1) forwards; }
+                .spiral-arm2 { fill:none; stroke: hsl(195 85% 60%); stroke-width:2.5; stroke-linecap:round; stroke-dasharray:4000; animation: spiral-draw 2s 0.15s cubic-bezier(0.4,0,0.2,1) forwards; }
+                .center-dot { fill: hsl(25 85% 55%); }
+                .svg-label { fill: rgba(255,255,255,0.4); font-size:10px; font-family: 'JetBrains Mono', monospace; }
+              </style>
+            </defs>
+            <circle cx="300" cy="300" r="60" class="ref-ring" />
+            <circle cx="300" cy="300" r="120" class="ref-ring" />
+            <circle cx="300" cy="300" r="180" class="ref-ring" />
+            <circle cx="300" cy="300" r="240" class="ref-ring" />
+            <line x1="40" y1="300" x2="560" y2="300" class="cross" />
+            <line x1="300" y1="40" x2="300" y2="560" class="cross" />
+            <path id="spiral1" class="spiral-arm1" d="" />
+            <path id="spiral2" class="spiral-arm2" d="" />
+            <circle cx="300" cy="300" r="3" class="center-dot" />
+            <text x="20" y="28" class="svg-label" id="svg-title">FIG.01 / LOG-SPIRAL GEOMETRY</text>
+            <text x="580" y="585" class="svg-label" text-anchor="end" id="svg-diameter">Ø -- mm</text>
+          </svg>
+          <div class="viz-status">
+            <div class="pulse-dot"></div>
+            <span>Rendering Real-time Geometry</span>
+          </div>
+          <div class="viz-freq" id="viz-freq">F = 2.450 GHz</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Theory -->
+    <section id="theory" class="section-border">
+      <div class="container section-grid">
+        <div>
+          <h2 class="section-title">理論基礎<br><span class="sub">Theoretical Foundation</span></h2>
+          <p class="section-desc">平面對數螺旋天線屬於頻率無關天線（Frequency-Independent Antenna），其電氣特性僅由結構角度決定，能在極寬頻帶內維持穩定的阻抗與輻射方向圖。</p>
+        </div>
+        <div class="theory-grid">
+          <div class="theory-block">
+            <div class="idx">01</div>
+            <h4>角度定義原理</h4>
+            <p>當天線僅由角度而非長度定義時，結構在任意縮放下保持自相似性。這意味著電磁特性隨頻率縮放，產生極寬頻響應。</p>
+          </div>
+          <div class="theory-block">
+            <div class="idx">02</div>
+            <h4>對數螺旋方程</h4>
+            <p class="mono">r = r₀ · exp(α·θ)。擴張係數 α 決定螺旋的緊密程度；α 越小，螺旋越緊密，匝間耦合越強。</p>
+          </div>
+          <div class="theory-block">
+            <div class="idx">03</div>
+            <h4>工作頻率邊界</h4>
+            <p>高頻邊界由內半徑 r₀ 決定（r₀ ≈ λ_high / 2π），低頻邊界由外半徑 r_out 決定（r_out ≈ λ_low / 2π）。</p>
+          </div>
+          <div class="theory-block">
+            <div class="idx">04</div>
+            <h4>圓極化特性</h4>
+            <p>雙臂對稱螺旋產生圓極化波，旋向取決於螺旋的纏繞方向。是 GNSS 與衛星通訊接收的首選結構。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Applications -->
+    <section id="applications" class="section-border">
+      <div class="container section-grid">
+        <div>
+          <h2 class="section-title">應用場景<br><span class="sub">Applications</span></h2>
+          <p class="section-desc">螺旋天線因其寬頻特性與圓極化波瓣，廣泛應用於現代高頻通信領域，包括衛星鏈路、醫療遙測與物聯網基礎建設。</p>
+        </div>
+        <div class="app-grid">
+          <div class="app-card">
+            <div class="idx">01 / 航空導航</div>
+            <h4>衛星導航接收器</h4>
+            <p>提供優異的抗多路徑干擾能力，適合 GPS / GNSS 高精度定位。</p>
+          </div>
+          <div class="app-card">
+            <div class="idx">02 / 頻譜分析</div>
+            <h4>寬頻測試探針</h4>
+            <p>用於 EMC 測試與實驗室頻譜分析，單一天線覆蓋 1-18 GHz 多頻段。</p>
+          </div>
+          <div class="app-card">
+            <div class="idx">03 / 生醫感測</div>
+            <h4>穿戴式醫療設備</h4>
+            <p>微型化對數螺旋設計，在人體近場通訊中保持極化穩定性。</p>
+          </div>
+          <div class="app-card">
+            <div class="idx">04 / 物聯網</div>
+            <h4>RFID / NFC 讀取器</h4>
+            <p>增加讀取距離與標籤識別效率，無須精確對準天線方向。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>
+        <div class="footer-brand">HELIX ARCHIVE</div>
+        <p class="footer-copy">Precision RF Engineering Tools © 2026</p>
+      </div>
+      <div class="footer-links">
+        <div class="col">
+          <div class="head">Resources</div>
+          <a href="#theory">User Manual</a>
+          <a href="#calculator">Calculator</a>
+        </div>
+        <div class="col">
+          <div class="head">Reference</div>
+          <a href="#applications">Applications</a>
+          <a href="#theory">IEEE Standards</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const C = 299792458;
+
+    function buildSpiralPath(turns, alpha, r0, cx, cy, scale) {
+      const steps = Math.max(200, Math.floor(turns * 80));
+      const totalTheta = turns * 2 * Math.PI;
+      let d = "";
+      for (let i = 0; i <= steps; i++) {
+        const theta = (i / steps) * totalTheta;
+        const r = r0 * Math.exp(alpha * theta) * scale;
+        const x = cx + r * Math.cos(theta);
+        const y = cy + r * Math.sin(theta);
+        d += (i === 0 ? "M" : "L") + x.toFixed(2) + "," + y.toFixed(2) + " ";
+      }
+      return d;
+    }
+
+    function buildMirrorPath(turns, alpha, r0, scale) {
+      const steps = Math.max(200, Math.floor(turns * 80));
+      const totalTheta = turns * 2 * Math.PI;
+      let d = "";
+      for (let i = 0; i <= steps; i++) {
+        const theta = (i / steps) * totalTheta;
+        const r = r0 * Math.exp(alpha * theta) * scale;
+        const x = 300 - r * Math.cos(theta);
+        const y = 300 - r * Math.sin(theta);
+        d += (i === 0 ? "M" : "L") + x.toFixed(2) + "," + y.toFixed(2) + " ";
+      }
+      return d;
+    }
+
+    function update() {
+      const freq = parseFloat(document.getElementById('freq').value);
+      const turns = parseFloat(document.getElementById('turns').value);
+      const alpha = parseFloat(document.getElementById('alpha').value);
+      const r0 = parseFloat(document.getElementById('r0').value);
+
+      document.getElementById('disp-freq').textContent = freq.toFixed(3);
+      document.getElementById('disp-turns').textContent = turns.toFixed(1);
+      document.getElementById('disp-alpha').textContent = alpha.toFixed(2);
+      document.getElementById('disp-r0').textContent = r0.toFixed(2);
+
+      // Derived
+      const wavelengthMm = (C / (freq * 1e9)) * 1000;
+      const totalTheta = turns * 2 * Math.PI;
+      const outerR = r0 * Math.exp(alpha * totalTheta);
+      const outerD = outerR * 2;
+      const k = Math.sqrt(1 + alpha * alpha) / alpha;
+      const arcLen = k * (outerR - r0);
+      const fHigh = C / (2 * Math.PI * r0 * 1e-3) / 1e9;
+      const fLow = C / (2 * Math.PI * outerR * 1e-3) / 1e9;
+      const bandwidth = Math.max(0, fHigh - fLow);
+
+      document.getElementById('meta-wavelength').textContent = wavelengthMm.toFixed(2) + ' MM';
+      document.getElementById('metric-outerD').innerHTML = outerD.toFixed(2) + '<span class="unit">mm</span>';
+      document.getElementById('metric-bw').innerHTML = bandwidth.toFixed(2) + '<span class="unit">GHz</span>';
+      document.getElementById('metric-arc').innerHTML = arcLen.toFixed(2) + '<span class="unit">mm</span>';
+      document.getElementById('metric-range').innerHTML = fLow.toFixed(2) + '–' + fHigh.toFixed(2) + '<span class="unit">GHz</span>';
+      document.getElementById('viz-freq').textContent = 'F = ' + freq.toFixed(3) + ' GHz';
+      document.getElementById('svg-title').textContent = 'FIG.01 / LOG-SPIRAL GEOMETRY · α=' + alpha.toFixed(2) + ' · N=' + turns.toFixed(1) + 'T';
+      document.getElementById('svg-diameter').textContent = '⌀ ' + outerD.toFixed(2) + ' mm';
+
+      // SVG paths
+      const scale = 220 / Math.max(outerR, 0.001);
+      document.getElementById('spiral1').setAttribute('d', buildSpiralPath(turns, alpha, r0, 300, 300, scale));
+      document.getElementById('spiral2').setAttribute('d', buildMirrorPath(turns, alpha, r0, scale));
+
+      // Restart animation
+      const s1 = document.getElementById('spiral1');
+      const s2 = document.getElementById('spiral2');
+      s1.style.animation = 'none';
+      s2.style.animation = 'none';
+      s1.offsetHeight; // reflow
+      s2.offsetHeight;
+      s1.style.animation = '';
+      s2.style.animation = '';
+    }
+
+    function exportSvg() {
+      const svg = document.getElementById('antenna-svg');
+      if (!svg) return;
+      const serialized = new XMLSerializer().serializeToString(svg);
+      const blob = new Blob([serialized], { type: 'image/svg+xml' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const freq = parseFloat(document.getElementById('freq').value);
+      const turns = parseFloat(document.getElementById('turns').value);
+      a.href = url;
+      a.download = 'spiral-antenna-' + freq.toFixed(2) + 'GHz-' + turns.toFixed(1) + 'T.svg';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // Init
+    update();
+  </script>
+</body>
+</html>
